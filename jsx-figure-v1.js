@@ -123,6 +123,7 @@ var JsxFigureMechanicsLayout=(()=>{var W=Object.defineProperty;var ln=Object.get
 
   /** Tỉ lệ rộng/cao của ô vẽ. */
   function aspect(c) {
+    if (c.reviewRoundAspect > 0) return c.reviewRoundAspect;
     var kind = kindOf(c), n = labelsOf(c).length || c.series[0].points.length;
     if ((kind === 'pie' || kind === 'doughnut') && c.namePlace === 'legend') return c.series.length > 1 ? 1.7 : 1.6;
     if (kind === 'pie' || kind === 'doughnut') return c.series.length > 1 ? Math.min(2.4, 0.55 * c.series.length + 0.5) : 1.6;
@@ -545,7 +546,7 @@ var JsxFigureMechanicsLayout=(()=>{var W=Object.defineProperty;var ln=Object.get
 
   // ------------------------------------------------------------------ tròn / vành khuyên
   // Như sách: số nằm trong miếng, tên nằm cạnh miếng (outside); màn hình hẹp thì tên xuống chú giải.
-  function pie(svg, c, box, fs, ring, outside, within) {
+  function pie(svg, c, box, fs, ring, outside, within, fixedRadius) {
     var pts = c.series[0].points, total = pts.reduce(function (a, p) { return a + Math.max(0, p.y); }, 0);
     if (!(total > 0)) return false;
     var unit = c.yAxis && c.yAxis.unit ? c.yAxis.unit : '', suffix = unit ? (unit === '%' ? '%' : ' ' + unit) : '';
@@ -566,7 +567,8 @@ var JsxFigureMechanicsLayout=(()=>{var W=Object.defineProperty;var ln=Object.get
         turn += sweep;
       });
     }
-    if (R < 30) R = Math.max(30, Math.min(box.w, box.h) / 2 - fs * 2);
+    if (fixedRadius != null) R = fixedRadius;
+    else if (R < 30) R = Math.max(30, Math.min(box.w, box.h) / 2 - fs * 2);
     var r0 = ring ? R * 0.55 : 0, angle = -Math.PI / 2, beside = [];
     var point = function (r, a) { return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; };
     var slices = add(svg, 'g', {}), words = add(svg, 'g', {});
@@ -675,6 +677,213 @@ var JsxFigureMechanicsLayout=(()=>{var W=Object.defineProperty;var ln=Object.get
     return true;
   }
 
+  function drawReviewRoundChart(el, chart, width, height, ring) {
+    el.style.aspectRatio = String(width / height);
+    el.innerHTML = '';
+    var svg = add(el, 'svg', { class: 'jsx-figure-round-review', viewBox: '0 0 ' + width + ' ' + height, width: '100%', height: '100%',
+      role: 'img', 'aria-label': chart.title || (ring ? 'Biểu đồ vành khuyên' : 'Biểu đồ tròn'),
+      style: 'display:block;font-family:' + FONTS.sans });
+    var measure = document.createElement('canvas').getContext('2d');
+    var padding = 8, headingSize = Math.round(Math.min(20, Math.max(13, width / 25)));
+    var legendSize = Math.min(16, Math.max(11, Math.round(width / 30)));
+
+    function linesFor(text, maxWidth, size, weight) {
+      measure.font = weight + ' ' + size + 'px Arial';
+      return String(text || '').split('\n').flatMap(function (paragraph) {
+        var lines = [], line = '';
+        paragraph.trim().split(/ +/).filter(Boolean).forEach(function (word) {
+          var next = line ? line + ' ' + word : word;
+          if (line && measure.measureText(next).width > maxWidth - 2) {
+            lines.push(line);
+            line = word;
+          } else line = next;
+        });
+        if (line) lines.push(line);
+        return lines;
+      });
+    }
+    function label(text, x, top, size, weight, anchor) {
+      add(svg, 'text', { x: x, y: top + size, 'font-size': size, 'font-weight': weight,
+        'text-anchor': anchor, fill: INK }, text);
+    }
+    function heading(lines, x, top, size, weight) {
+      lines.forEach(function (line, i) { label(line, x, top + i * (size + 3), size, weight, 'middle'); });
+    }
+    function legendGrid(items, w, columns, fs) {
+      var step = fs + 3, column = w / columns, rows = [], marker = fs - 2;
+      items = items.filter(function (item) { return item.text; });
+      items.forEach(function (item, i) {
+        var row = Math.floor(i / columns);
+        if (!rows[row]) rows[row] = [];
+        rows[row].push({ lines: linesFor(item.text, column - marker - 12, fs, 500), color: item.color });
+      });
+      var rowHeight = function (row) { return Math.max.apply(null, row.map(function (block) { return block.lines.length; })) * step + 3; };
+      return { height: rows.reduce(function (total, row) { return total + rowHeight(row); }, 0),
+        draw: function (x, y) {
+          rows.forEach(function (row) {
+            row.forEach(function (block, index) {
+              var left = x + column * index;
+              add(svg, 'rect', { x: left, y: y + 3, width: marker, height: marker, rx: 2, fill: block.color });
+              block.lines.forEach(function (line, n) { label(line, left + marker + 6, y + n * step, fs, 500, 'start'); });
+            });
+            y += rowHeight(row);
+          });
+        } };
+    }
+    function chartLayout(items, w, h) {
+      var side = w >= h * 1.23 && items.length > 0;
+      for (var fs = legendSize; fs >= 10; fs--) {
+        var legendWidth = w * (w < 220 ? 0.61 : 0.55);
+        var beside = legendGrid(items, legendWidth, 1, fs);
+        if (side && beside.height <= h) return { radius: Math.min(w - legendWidth - 8, h) * 0.47,
+          x: (w - legendWidth - 8) / 2, y: h / 2, keyWidth: legendWidth, keyX: w - legendWidth, columns: 1, side: true, fs: fs };
+        measure.font = '500 ' + fs + 'px Arial';
+        var keyWidth = items.length > 2 ? w : Math.min(w, items.reduce(function (max, item) {
+          return Math.max(max, measure.measureText(item.text).width + fs + 12);
+        }, 0));
+        var columns = items.length > 2 && w >= 180 ? 2 : 1;
+        var key = legendGrid(items, keyWidth, columns, fs);
+        var remaining = h - key.height - (items.length ? 8 : 0);
+        if ((!side && remaining >= Math.min(w, h) * 0.42) || (fs === 10 && remaining >= 24)) return {
+          radius: Math.min(w, remaining) * 0.47, x: w / 2, y: remaining / 2,
+          keyWidth: keyWidth, keyX: (w - keyWidth) / 2, columns: columns, side: false, fs: fs };
+      }
+      return null;
+    }
+
+    var titles = linesFor(chart.title, width - padding * 2, headingSize, 700);
+    var notes = linesFor(chart.captionBelow, width - padding * 2, legendSize, 500);
+    heading(titles, width / 2, padding, headingSize, 700);
+    var top = padding + titles.length * (headingSize + 3) + (titles.length ? 4 : 0);
+    var notesHeight = notes.length * (legendSize + 3) + (notes.length ? 4 : 0);
+    var panelWidth = (width - padding * (chart.series.length + 1)) / chart.series.length;
+    var subtitleSize = Math.min(headingSize - 1, Math.max(11, Math.round(panelWidth / 16)));
+    var subtitles = chart.series.map(function (series) {
+      return chart.series.length === 1 ? [] : linesFor(series.name, panelWidth, subtitleSize, 700);
+    });
+    var subtitleRows = Math.max.apply(null, subtitles.map(function (lines) { return lines.length; }));
+    var plotTop = top + subtitleRows * (subtitleSize + 3) + (subtitleRows ? 3 : 0);
+    var plotHeight = height - plotTop - padding - notesHeight;
+    var unit = chart.yAxis && chart.yAxis.unit || '';
+    var suffix = unit === '%' ? '%' : unit ? ' ' + unit : '';
+    function itemText(name, value) {
+      return [name, value].filter(Boolean).join(':\u00a0');
+    }
+    function fitValues(series, radius, fs) {
+      var turn = Math.PI * 2, start = -Math.PI / 2;
+      var total = series.points.reduce(function (sum, point) { return sum + Math.max(0, point.y); }, 0);
+      var inner = ring ? 0.55 * radius : 0;
+      var distances = ring ? [0.77, 0.73, 0.81] : [0.60, 0.72, 0.80, 0.48];
+      return series.points.map(function (point, i) {
+        if (!(point.y > 0)) return null;
+        var sweep = point.y / total * turn, middle = start + sweep / 2;
+        start += sweep;
+        var value = chart.showDataLabels === false ? '' : valueText(point, suffix);
+        if (!value) return null;
+        for (var size = Math.max(11, fs + 1); size >= 11; size--) {
+          measure.font = '700 ' + size + 'px Arial';
+          var halfWidth = measure.measureText(value).width / 2 + 2, halfHeight = size / 2 + 1;
+          for (var j = 0; j < distances.length; j++) {
+            var x = Math.cos(middle) * radius * distances[j], y = Math.sin(middle) * radius * distances[j];
+            if (ring && Math.hypot(Math.max(0, Math.abs(x) - halfWidth), Math.max(0, Math.abs(y) - halfHeight)) < inner + 1.5) continue;
+            var fits = [-halfWidth, halfWidth].every(function (dx) {
+              return [-halfHeight, halfHeight].every(function (dy) {
+                var cornerAngle = Math.atan2(y + dy, x + dx) - middle;
+                var offset = Math.atan2(Math.sin(cornerAngle), Math.cos(cornerAngle));
+                return Math.hypot(x + dx, y + dy) < radius - 1.5 && Math.abs(offset) < sweep / 2 - 0.025;
+              });
+            });
+            if (fits) return { value: value, x: x, y: y, size: size, color: pointColor(point, color(i)) };
+          }
+        }
+        return null;
+      });
+    }
+    function drawPie(series, x, y, radius, fs, values) {
+      var content = Object.assign({}, chart, { series: [series], showDataLabels: false });
+      pie(svg, content, { x: x, y: y, w: 0, h: 0 }, fs, ring, false, null, radius);
+      var layer = add(svg, 'g', { class: 'jsx-figure-pie-values' });
+      values.forEach(function (position) {
+        if (!position) return;
+        var rgb = position.color.slice(1).match(/../g).map(function (hex) {
+          var channel = parseInt(hex, 16) / 255;
+          return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+        });
+        var luminance = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        add(layer, 'text', { x: x + position.x, y: y + position.y + position.size * 0.35,
+          'font-size': position.size, 'font-weight': 700, 'text-anchor': 'middle',
+          fill: luminance >= 0.179 ? '#000' : '#fff' }, position.value);
+      });
+    }
+    var panels = chart.series.map(function (series, index) {
+      var items = series.points.map(function (point, i) {
+        if (!(point.y > 0)) return null;
+        var value = chart.showDataLabels === false ? '' : valueText(point, suffix);
+        return { index: i, name: point.x, value: value, text: itemText(point.x, value), color: pointColor(point, color(i)) };
+      }).filter(function (item) { return item && item.text; });
+      return { series: series, items: items, layout: chartLayout(items, panelWidth, plotHeight), index: index };
+    });
+    var pair = panels.length === 2 && panels[0].items.length > 1 && panels[0].items.length === panels[1].items.length &&
+      panels[0].items.every(function (it, i) {
+        return it.name && it.name === panels[1].items[i].name && it.color === panels[1].items[i].color && it.value && panels[1].items[i].value;
+      });
+    if (pair) {
+      var keyItems = panels[0].items.map(function (it, i) {
+        return { text: itemText(it.name, it.value + ' /\u00a0' + panels[1].items[i].value), color: it.color };
+      });
+      var keyWidth = (width - 2 * padding) * 0.54, keyX = width - padding - keyWidth;
+      var order = chart.series.map(function (series) { return series.name; }).join(' / ');
+      var pairSize = Math.min(legendSize, width < 360 ? 11 : legendSize);
+      var available = height - top - notesHeight - padding;
+      var pairKey = legendGrid(keyItems, keyWidth, 1, pairSize);
+      if (pairKey.height + pairSize + 6 > available) {
+        pairSize = 10;
+        pairKey = legendGrid(keyItems, keyWidth, 1, pairSize);
+      }
+      if (pairKey.height + pairSize + 6 <= available) {
+        var pieWidth = (keyX - 2 * padding) / 2;
+        var pairRadius = Math.min(pieWidth - 6, plotHeight) * 0.46;
+        var pairValues = panels.map(function (panel) { return fitValues(panel.series, pairRadius, pairSize); });
+        var legendHasValues = false;
+        keyItems.forEach(function (item, i) {
+          var first = panels[0].items[i].index, second = panels[1].items[i].index;
+          if (pairValues[0][first] && pairValues[1][second]) item.text = panels[0].items[i].name;
+          else {
+            pairValues[0][first] = pairValues[1][second] = null;
+            legendHasValues = true;
+          }
+        });
+        pairKey = legendGrid(keyItems, keyWidth, 1, pairSize);
+        panels.forEach(function (panel) {
+          var x = padding + (panel.index + 0.5) * pieWidth;
+          heading(subtitles[panel.index], x, top, subtitleSize, 700);
+          drawPie(panel.series, x, plotTop + plotHeight / 2, pairRadius, pairSize, pairValues[panel.index]);
+        });
+        var orderHeight = legendHasValues ? pairSize + 6 : 0;
+        var keyTop = top + (available - pairKey.height - orderHeight) / 2;
+        if (legendHasValues) label(order, keyX, keyTop, pairSize, 700, 'start');
+        pairKey.draw(keyX, keyTop + orderHeight);
+        heading(notes, width / 2, height - padding - notesHeight + 4, legendSize, 500);
+        return true;
+      }
+    }
+    if (panels.some(function (panel) { return !panel.layout; })) return false;
+    panels.forEach(function (panel) {
+      var x = padding + panel.index * (panelWidth + padding), layout = panel.layout;
+      heading(subtitles[panel.index], x + panelWidth / 2, top, subtitleSize, 700);
+      var values = fitValues(panel.series, layout.radius, layout.fs);
+      var key = legendGrid(panel.items.map(function (item) {
+        return { text: values[item.index] ? item.name : item.text, color: item.color };
+      }), layout.keyWidth, layout.columns, layout.fs);
+      drawPie(panel.series, x + layout.x, plotTop + layout.y, layout.radius, layout.fs, values);
+      var keyY = layout.side ? (plotHeight - key.height) / 2 :
+        Math.min(plotHeight - key.height, layout.y + layout.radius + 10);
+      key.draw(x + layout.keyX, plotTop + keyY);
+    });
+    heading(notes, width / 2, height - padding - notesHeight + 4, legendSize, 500);
+    return true;
+  }
+
   // ------------------------------------------------------------------ radar
   function radar(svg, c, box, fs) {
     var labels = labelsOf(c), n = labels.length;
@@ -759,6 +968,8 @@ var JsxFigureMechanicsLayout=(()=>{var W=Object.defineProperty;var ln=Object.get
     var found = [];
     c = markPatterns(c, found);
     var W = el.clientWidth, fs = W < 420 ? 12 : W < 520 ? 13 : 15, kind = kindOf(c);
+    if (c.reviewRoundAspect > 0 && (kind === 'pie' || kind === 'doughnut') &&
+        drawReviewRoundChart(el, c, W, Math.round(W / c.reviewRoundAspect), kind === 'doughnut')) return null;
     // màn hình hẹp: ô cao hơn để chữ không chen nhau (ô đặt aspect-ratio nên chiều cao đổi theo)
     var shape = W < 480 ? ratio * 0.72 : ratio;
     // chữ dưới biểu đồ trùng với tên các hình tròn: đó là tên đặt dưới từng hình, không viết lại lần nữa
