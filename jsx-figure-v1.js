@@ -1115,8 +1115,8 @@ var JsxFigureMechanicsLayout=(()=>{var W=Object.defineProperty;var ln=Object.get
   var FIXED = { fixed: true, highlight: false, showInfobox: false };
   var NO_ENDS = { point1: { visible: false }, point2: { visible: false } };
   var ANCHOR = { middle: 'middle', left: 'left', right: 'right', top: 'top', bottom: 'bottom' };
-  // showInfobox: rê chuột vào hình không hiện bảng toạ độ.
-  var STATIC_BOARD = { axis: false, grid: false, keepaspectratio: false, showCopyright: false, showNavigation: false, showInfobox: false, pan: { enabled: false }, zoom: { wheel: false, pinch: false } };
+  // showInfobox: rê chuột vào hình không hiện bảng toạ độ. registerEvents: hình tĩnh không bắt sự kiện chạm, vuốt trên hình vẫn cuộn được trang.
+  var STATIC_BOARD = { axis: false, grid: false, keepaspectratio: false, showCopyright: false, showNavigation: false, showInfobox: false, registerEvents: false, pan: { enabled: false }, zoom: { wheel: false, pinch: false } };
   function dashOf(item) { return item.line_style === 'dashed' ? 2 : 0; }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function extend() {
@@ -1419,7 +1419,7 @@ var JsxFigureMechanicsLayout=(()=>{var W=Object.defineProperty;var ln=Object.get
   }
 
   function drawSpatial(JXG, boardEl, f) {
-    var board = initBoard(JXG, boardEl, SPATIAL_BOX, { renderer: 'svg' });
+    var board = initBoard(JXG, boardEl, SPATIAL_BOX, { renderer: 'svg', registerEvents: true }); // hình không gian cần kéo để xoay
     var pts = {}, names = {};
     (f.elements || []).forEach(function (el) {
       if (el.type === 'point' && el.coords) {
