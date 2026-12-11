@@ -1617,8 +1617,15 @@ var JsxFigureMechanicsLayout=(()=>{var W=Object.defineProperty;var ln=Object.get
     // giữ đúng tỉ lệ của hình (chiều cao tối đa đổi ra bề rộng tối đa theo tỉ lệ).
     var maxW = parseFloat(container.getAttribute('data-max-width'));
     var maxH = parseFloat(container.getAttribute('data-max-height'));
-    if (maxW > 0) limits.push(maxW + 'px');
-    if (maxH > 0) limits.push((maxH * item.aspect).toFixed(2) + 'px');
+    // data-small-width: màn hẹp hơn 600px thì hình được to tới cỡ này (vẫn không rộng quá khung). Màn rộng giữ cỡ ảnh cũ.
+    var smallW = parseFloat(container.getAttribute('data-small-width'));
+    if (smallW > 0 && maxW > 0) {
+      var normal = maxH > 0 ? Math.min(maxW, maxH * item.aspect) : maxW;
+      limits.push('max(' + normal.toFixed(2) + 'px, min(' + smallW + 'px, calc((600px - 100vw) * 999)))');
+    } else {
+      if (maxW > 0) limits.push(maxW + 'px');
+      if (maxH > 0) limits.push((maxH * item.aspect).toFixed(2) + 'px');
+    }
     el.style.maxWidth = 'min(' + limits.join(', ') + ')';
     // Hình không gian xoay bằng cách kéo: chạm vào hình không cuộn trang.
     if (item.rotate) el.style.touchAction = 'none';
